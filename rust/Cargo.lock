@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "lean-sha256"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "lean-sha256-test"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lean-sha256",
 ]

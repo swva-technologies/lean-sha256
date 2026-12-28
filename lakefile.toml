@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 name = "LeanSha256"
-version = "0.2.0"
+version = "0.3.0"
 defaultTargets = ["LeanSha256", "LeanSha256Audit"]
 srcDir = "lean"
 

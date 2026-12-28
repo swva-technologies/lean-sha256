@@ -93,24 +93,42 @@ end LeanSha256.Spec
 namespace LeanSha256.Refinement
 
 open LeanSha256.Spec
-open LeanSha256.Core (Mem Words pair first second)
+open LeanSha256.Core (Words pair first second)
 
 /-! ## The loop -/
+
+/-- The hash value as four pairs. -/
+structure Pairs where
+  /-- The words `a` and `e`. -/
+  ae : UInt64
+  /-- The words `b` and `f`. -/
+  bf : UInt64
+  /-- The words `c` and `g`. -/
+  cg : UInt64
+  /-- The words `d` and `h`. -/
+  dh : UInt64
+
+/-- The four functions that together give the next hash value, as the C function
+`lean_sha256_compress` calls them. -/
+noncomputable def next (x : Pairs) (p4 p5 p6 p7 p8 p9 p10 p11 : UInt64) : Pairs :=
+  ⟨Core.nextAE x.ae x.bf x.cg x.dh p4 p5 p6 p7 p8 p9 p10 p11,
+    Core.nextBF x.ae x.bf x.cg x.dh p4 p5 p6 p7 p8 p9 p10 p11,
+    Core.nextCG x.ae x.bf x.cg x.dh p4 p5 p6 p7 p8 p9 p10 p11,
+    Core.nextDH x.ae x.bf x.cg x.dh p4 p5 p6 p7 p8 p9 p10 p11⟩
 
 /-- Block `b` of a message of `length` bytes. `load i` is the message's bytes
 `8 i` to `8 i + 7`, the first in the highest place; those past the end may be
 anything. -/
-noncomputable def block (load : Nat → UInt64) (length : UInt64) (m : Mem) (b : Nat) : Mem :=
+noncomputable def block (load : Nat → UInt64) (length : UInt64) (x : Pairs) (b : Nat) : Pairs :=
   let input := fun j => Core.input (load (8 * b + j)) (.ofNat (8 * b + j)) length
-  Core.compressCall ((((((((m.set 4 (input 0)).set 5 (input 1)).set 6 (input 2)).set 7 (input 3)).set 8
-    (input 4)).set 9 (input 5)).set 10 (input 6)).set 11 (input 7))
+  next x (input 0) (input 1) (input 2) (input 3) (input 4) (input 5) (input 6) (input 7)
 
 /-- The hash of a message of `length` bytes, in four words. -/
 noncomputable def hash (load : Nat → UInt64) (length : UInt64) : List UInt64 :=
-  let start := ⟨#v[Core.initial 0, Core.initial 1, Core.initial 2, Core.initial 3, 0, 0, 0, 0, 0, 0, 0, 0]⟩
-  let m := (List.range (Core.blocks length).toNat).foldl (block load length) start
-  [Core.output (m.get 0) (m.get 1) 0, Core.output (m.get 2) (m.get 3) 0,
-    Core.output (m.get 0) (m.get 1) 1, Core.output (m.get 2) (m.get 3) 1]
+  let start := ⟨Core.initial 0, Core.initial 1, Core.initial 2, Core.initial 3⟩
+  let x := (List.range (Core.blocks length).toNat).foldl (block load length) start
+  [Core.output x.ae x.bf 0, Core.output x.cg x.dh 0,
+    Core.output x.ae x.bf 1, Core.output x.cg x.dh 1]
 
 /-! ## Pairs -/
 
@@ -195,7 +213,9 @@ theorem next_eq_spec (blk : Nat → UInt32) {q : Nat} (hq : q < 3) :
   simp only [Nat.add_assoc] at e
   unfold Words.next wordsOf
   simp only [Nat.mul_add, Nat.add_assoc, Nat.mul_one, Nat.reduceAdd]
-  simp only [e 0 (by decide), e 1 (by decide), e 2 (by decide), e 3 (by decide), e 4 (by decide), e 5 (by decide), e 6 (by decide), e 7 (by decide), e 8 (by decide), e 9 (by decide), e 10 (by decide), e 11 (by decide), e 12 (by decide), e 13 (by decide), e 14 (by decide), e 15 (by decide)]
+  simp only [e 0 (by decide), e 1 (by decide), e 2 (by decide), e 3 (by decide), e 4 (by decide), e 5
+    (by decide), e 6 (by decide), e 7 (by decide), e 8 (by decide), e 9 (by decide), e 10 (by decide), e 11
+    (by decide), e 12 (by decide), e 13 (by decide), e 14 (by decide), e 15 (by decide)]
 
 /-- The working variables after `n` rounds. -/
 noncomputable def after (blk : Nat → UInt32) (s : State) (n : Nat) : State :=
@@ -227,7 +247,9 @@ theorem compress_eq_spec (s : State) (blk : Nat → UInt32) :
     have e := fun i (hi : i < 16) => (schedule_word blk (t := i) (n := 64) (by omega)).trans (ite_eq_left hi)
     unfold wordsOf
     simp only [Nat.mul_zero, Nat.zero_add]
-    simp only [e 0 (by decide), e 1 (by decide), e 2 (by decide), e 3 (by decide), e 4 (by decide), e 5 (by decide), e 6 (by decide), e 7 (by decide), e 8 (by decide), e 9 (by decide), e 10 (by decide), e 11 (by decide), e 12 (by decide), e 13 (by decide), e 14 (by decide), e 15 (by decide)]
+    simp only [e 0 (by decide), e 1 (by decide), e 2 (by decide), e 3 (by decide), e 4 (by decide), e 5
+      (by decide), e 6 (by decide), e 7 (by decide), e 8 (by decide), e 9 (by decide), e 10 (by decide),
+      e 11 (by decide), e 12 (by decide), e 13 (by decide), e 14 (by decide), e 15 (by decide)]
   have r0 := sixteen_eq_spec blk s 0
   have r1 := sixteen_eq_spec blk s 1
   have r2 := sixteen_eq_spec blk s 2
@@ -239,27 +261,17 @@ theorem compress_eq_spec (s : State) (blk : Nat → UInt32) :
     ← next_eq_spec blk (q := 1) (by decide), ← next_eq_spec blk (q := 0) (by decide), ← h0]
   rfl
 
-/-! ## Memory -/
+/-- A hash value as the core holds it. -/
+def pairs (s : State) : Pairs := ⟨pair s.a s.e, pair s.b s.f, pair s.c s.g, pair s.d s.h⟩
 
-/-- The first four words of the memory are a hash value. -/
-def Holds (m : Mem) (s : State) : Prop :=
-  m.words[0] = pair s.a s.e ∧ m.words[1] = pair s.b s.f ∧ m.words[2] = pair s.c s.g ∧
-    m.words[3] = pair s.d s.h
-
-/-- `compressCall` puts the specification's next hash value where the last one was. -/
-theorem compressCall_eq_spec {m : Mem} {s : State} (hs : Holds m s) (blk : Nat → UInt32)
-    (hb : ∀ j (h : j < 8), m.words[4 + j] = pair (blk (2 * j)) (blk (2 * j + 1))) :
-    Holds (Core.compressCall m) (Spec.compress s blk) := by
-  obtain ⟨h0, h1, h2, h3⟩ := hs
-  have b0 := hb 0 (by decide); have b1 := hb 1 (by decide); have b2 := hb 2 (by decide)
-  have b3 := hb 3 (by decide); have b4 := hb 4 (by decide); have b5 := hb 5 (by decide)
-  have b6 := hb 6 (by decide); have b7 := hb 7 (by decide)
-  simp only [Nat.reduceAdd, Nat.reduceMul] at b0 b1 b2 b3 b4 b5 b6 b7
+/-- The four functions give the specification's next hash value. -/
+theorem next_pairs (s : State) (blk : Nat → UInt32) :
+    next (pairs s) (pair (blk 0) (blk 1)) (pair (blk 2) (blk 3)) (pair (blk 4) (blk 5)) (pair (blk 6) (blk 7))
+      (pair (blk 8) (blk 9)) (pair (blk 10) (blk 11)) (pair (blk 12) (blk 13)) (pair (blk 14) (blk 15)) =
+      pairs (Spec.compress s blk) := by
   rw [← compress_eq_spec]
-  unfold Core.compressCall Holds
-  simp only [Mem.get, Mem.set, UInt64.reduceToNat, h0, h1, h2, h3, b0, b1, b2, b3, b4, b5, b6, b7, first_pair,
+  simp only [next, pairs, Core.nextAE, Core.nextBF, Core.nextCG, Core.nextDH, Core.compressPairs, first_pair,
     second_pair]
-  simp
 
 /-! ## Padding -/
 
@@ -431,33 +443,32 @@ theorem input_eq_spec {load : Nat → UInt64} {m : List UInt8} (hload : Loads lo
 
 /-- A block of the core's loop is a block of the specification's. -/
 theorem block_eq_spec {load : Nat → UInt64} {m : List UInt8} (hload : Loads load m)
-    (hm : m.length < 2 ^ 61) {x : Mem} {s : State} (hs : Holds x s) {b : Nat}
-    (hb : b < (pad m).length / 64) :
-    Holds (block load (.ofNat m.length) x b)
-      (compress s fun t => wordAt (pad m) (64 * b + 4 * t)) := by
+    (hm : m.length < 2 ^ 61) (s : State) {b : Nat} (hb : b < (pad m).length / 64) :
+    block load (.ofNat m.length) (pairs s) b =
+      pairs (compress s fun t => wordAt (pad m) (64 * b + 4 * t)) := by
   have hin : ∀ j < 8, Core.input (load (8 * b + j)) (.ofNat (8 * b + j)) (.ofNat m.length) =
       pair (wordAt (pad m) (64 * b + 4 * (2 * j))) (wordAt (pad m) (64 * b + 4 * (2 * j + 1))) := by
     intro j hj
     rw [input_eq_spec hload hm (by omega), show 8 * (8 * b + j) = 64 * b + 4 * (2 * j) by omega,
       show 64 * b + 4 * (2 * j) + 4 = 64 * b + 4 * (2 * j + 1) by omega]
-  obtain ⟨h0, h1, h2, h3⟩ := hs
-  refine compressCall_eq_spec ?_ _ fun j hj => ?_
-  · simp [Holds, Mem.set, h0, h1, h2, h3]
-  · rw [← hin j hj]
-    have : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
-    rcases this with h | h | h | h | h | h | h | h <;> subst h <;> simp [Mem.set]
+  rw [← next_pairs]
+  unfold block
+  simp only
+  rw [hin 0 (by decide), hin 1 (by decide), hin 2 (by decide), hin 3 (by decide), hin 4 (by decide),
+    hin 5 (by decide), hin 6 (by decide), hin 7 (by decide)]
 
 /-- The core's loop over the blocks is the specification's. -/
 theorem blocks_foldl {load : Nat → UInt64} {m : List UInt8} (hload : Loads load m)
-    (hm : m.length < 2 ^ 61) {x : Mem} {s : State} (hs : Holds x s) : ∀ n ≤ (pad m).length / 64,
-      Holds ((List.range n).foldl (block load (.ofNat m.length)) x)
-        ((List.range n).foldl (fun s i => compress s fun t => wordAt (pad m) (64 * i + 4 * t)) s) := by
+    (hm : m.length < 2 ^ 61) (s : State) : ∀ n ≤ (pad m).length / 64,
+      (List.range n).foldl (block load (.ofNat m.length)) (pairs s) =
+        pairs ((List.range n).foldl
+          (fun s i => compress s fun t => wordAt (pad m) (64 * i + 4 * t)) s) := by
   intro n hn
   induction n with
-  | zero => exact hs
+  | zero => rfl
   | succ n ih =>
-    rw [List.range_succ, List.foldl_append, List.foldl_append]
-    exact block_eq_spec hload hm (ih (by omega)) (by omega)
+    rw [List.range_succ, List.foldl_append, List.foldl_append, ih (by omega)]
+    exact block_eq_spec hload hm _ (by omega)
 
 /-- A word's bytes reversed, as a number. -/
 theorem reverse_toNat (w : UInt32) : (Core.reverse w).toNat =
@@ -534,15 +545,12 @@ standard allows. -/
 theorem sha256_eq_spec {load : Nat → UInt64} {m : List UInt8} (hload : Loads load m)
     (hm : m.length < 2 ^ 61) :
     hash load (.ofNat m.length) = (List.range 4).map (digest m).word := by
-  have hs : Holds ⟨#v[Core.initial 0, Core.initial 1, Core.initial 2, Core.initial 3, 0, 0, 0, 0, 0, 0,
-      0, 0]⟩ initial := by
-    unfold Holds
+  have hs : (⟨Core.initial 0, Core.initial 1, Core.initial 2, Core.initial 3⟩ : Pairs) = pairs initial := by
+    simp only [pairs, Pairs.mk.injEq]
     decide
   unfold hash
   simp only
-  rw [blocks_eq_spec m hm]
-  obtain ⟨h0, h1, h2, h3⟩ := blocks_foldl hload hm hs _ (Nat.le_refl _)
-  simp only [Mem.get, UInt64.reduceToNat, h0, h1, h2, h3]
+  rw [blocks_eq_spec m hm, hs, blocks_foldl hload hm initial _ (Nat.le_refl _)]
   exact output_eq_spec _
 
 /-- The core's loop keeps the promise. -/

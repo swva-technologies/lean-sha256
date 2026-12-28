@@ -8,9 +8,9 @@ guests, uses it for Secure Boot.
 
 | Attribute | Value |
 |-----------|-------|
-| Version | `0.2.0` |
+| Version | `0.3.0` |
 | Proved | the loop around the linked functions computes the hash of FIPS 180-4, for every message shorter than 2^61 bytes |
-| Tested | the linked code against its specification and NIST's vectors; its cost, 31.1 instructions a byte, against a budget of 35 |
+| Tested | the linked code against its specification and NIST's vectors; its cost, 30.9 instructions a byte, against a budget of 35 |
 | Target | `aarch64-unknown-none-softfloat`, first on a Cortex-A76 |
 | License | MIT |
 
@@ -21,7 +21,7 @@ It has no HMAC, no other hash and no file I/O. It does not use the processor's S
 | Path | Holds |
 |---|---|
 | [`Hash/Spec.lean`](lean/LeanSha256/Hash/Spec.lean) | **start here:** what SHA-256 is, and what is promised |
-| [`Hash/Impl.lean`](lean/LeanSha256/Hash/Impl.lean) | the five functions that run. One works on a whole block, in twelve words of the caller's memory. They allocate nothing |
+| [`Hash/Impl.lean`](lean/LeanSha256/Hash/Impl.lean) | the functions that run. Four give the next hash value from this one and a block, a word each. They reach no memory and allocate nothing |
 | [`Hash/Refinement.lean`](lean/LeanSha256/Hash/Refinement.lean) | the proof, and `hash`, a model of the loop that the Rust crate runs |
 | [`Hash/Theorems.lean`](lean/LeanSha256/Hash/Theorems.lean) | the constants are what the standard defines: parts of roots of primes |
 | [`rust/lean-sha256`](rust/lean-sha256/src/lib.rs) | the Rust face: `digest` and `digest_of` |
@@ -55,8 +55,8 @@ standard's.
 ## What is trusted
 
 - Lean's kernel, its translation to C, and the C compiler in its toolchain.
-- The C text of one load and one store (`Mem.get` and `Mem.set`). Lean proves that every index is inside the twelve
-  words, and not that the C text does what the definition beside it says.
+- One function in C, `lean_sha256_compress`, which [the build script](rust/lean-sha256/build.rs) writes. It is one
+  statement that calls the four functions of a block and gives their answers together, as `Refinement.next` does.
 - The Rust loop of `digest_of`. It is written in the order of the proved model, which is short enough to compare
   by eye, and replayed on whole messages. No proof covers the Rust text itself.
 - That the specification says what FIPS 180-4 says. NIST's vectors test that through the core.

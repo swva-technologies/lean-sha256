@@ -49,20 +49,18 @@ pub fn digest_of(length: u64, mut load: impl FnMut(u64) -> u64) -> Option<Digest
         return None;
     }
     let present = length.div_ceil(8);
-    // The hash value in the first four words, and then a block.
-    let [ae, bf, cg, dh] = [0, 1, 2, 3].map(|i| linked::lean_sha256_initial(i));
-    let mut words = [ae, bf, cg, dh, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut hash = [0, 1, 2, 3].map(|i| linked::lean_sha256_initial(i));
     for block in 0..linked::lean_sha256_blocks(length) {
-        for (word, j) in words.iter_mut().skip(4).zip(0..) {
+        let [p4, p5, p6, p7, p8, p9, p10, p11] = [0, 1, 2, 3, 4, 5, 6, 7].map(|j| {
             // The length is below 2^61, so this is exact.
             let i = block.wrapping_mul(8).wrapping_add(j);
-            let loaded = if i < present { load(i) } else { 0 };
-            *word = linked::lean_sha256_input(loaded, i, length);
-        }
-        // Its answer is the address of `words`.
-        let _ = linked::lean_sha256_compress(&mut words);
+            let word = if i < present { load(i) } else { 0 };
+            linked::lean_sha256_input(word, i, length)
+        });
+        let [ae, bf, cg, dh] = hash;
+        hash = linked::lean_sha256_compress(ae, bf, cg, dh, p4, p5, p6, p7, p8, p9, p10, p11).words;
     }
-    let [ae, bf, cg, dh, ..] = words;
+    let [ae, bf, cg, dh] = hash;
     Some([
         linked::lean_sha256_output(ae, bf, 0),
         linked::lean_sha256_output(cg, dh, 0),

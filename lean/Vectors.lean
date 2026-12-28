@@ -7,7 +7,7 @@ import LeanSha256.Hash.Spec
 Prints what the specification says, for the test program `rust/lean-sha256-test`. This file does not import the core.
 
 With `functions`, a line is the number of a function of the core, the words that it takes and its answer.
-Function 0 is `compress`, with the twelve words it is given and the first four it leaves, 1 `input`, 2 `blocks`,
+Function 0 is `compress`, with the twelve words it is given and its four, 1 `input`, 2 `blocks`,
 3 `initial` and 4 `output`. With `hashes`, a line
 is the four words of a hash and then the bytes of the message.
 -/
