@@ -14,7 +14,7 @@ const FUNCTIONS: &str = include_str!(concat!(env!("OUT_DIR"), "/functions"));
 /// What it printed of whole messages.
 const HASHES: &str = include_str!(concat!(env!("OUT_DIR"), "/hashes"));
 /// Fewer lines than these mean that the generator lost some.
-const FEWEST: (usize, usize) = (10_808, 257);
+const FEWEST: (usize, usize) = (8_564, 257);
 
 /// What came of a replay: how many answers agree, or the line that does not.
 pub(crate) type Outcome = Result<usize, usize>;
@@ -22,18 +22,22 @@ pub(crate) type Outcome = Result<usize, usize>;
 /// Compares each function's answers.
 pub(crate) fn functions() -> Outcome {
     each(FUNCTIONS, FEWEST.0, |line| {
-        let mut words = [0; 8];
-        let count = parse(line, &mut words)?;
-        let expected = *words.get(count.checked_sub(1)?)?;
-        let [function, a, b, c, d, e, f, _] = words;
+        let mut numbers = [0; 17];
+        let count = parse(line, &mut numbers)?;
+        let expected = *numbers.get(count.checked_sub(1)?)?;
+        let [function, a, b, c, ..] = numbers;
         let answer = match function {
-            0 => linked::lean_sha256_add(a, b),
-            1 => linked::lean_sha256_round(a, b, c, d, e, f),
-            2 => linked::lean_sha256_expand(a, b, c, d, e),
-            3 => linked::lean_sha256_input(a, b, c),
-            4 => linked::lean_sha256_blocks(a),
-            5 => linked::lean_sha256_initial(a),
-            6 => linked::lean_sha256_output(a, b, c),
+            0 => {
+                let (words, wanted) = numbers.get(1..)?.split_first_chunk::<12>()?;
+                let mut left = *words;
+                let _ = linked::lean_sha256_compress(&mut left);
+                // The block stays as it was.
+                return Some(left.get(..4)? == wanted && left.get(4..)? == words.get(4..)?);
+            }
+            1 => linked::lean_sha256_input(a, b, c),
+            2 => linked::lean_sha256_blocks(a),
+            3 => linked::lean_sha256_initial(a),
+            4 => linked::lean_sha256_output(a, b, c),
             _ => return None,
         };
         Some(answer == expected)

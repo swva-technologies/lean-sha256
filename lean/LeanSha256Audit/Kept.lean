@@ -12,7 +12,7 @@ namespace LeanSha256Audit
 
 open LeanSha256
 
-/-- The core's functions, in the loops that the Rust face runs, compute the standard's hash. -/
+/-- The core's functions, in the loop that the Rust face runs, compute the standard's hash. -/
 theorem sha256_core : Spec.Promise Refinement.hash := Refinement.hash_kept
 
 end LeanSha256Audit

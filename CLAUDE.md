@@ -7,7 +7,7 @@ These rules bind every contributor, human or agent. Decisions are in `docs/DECIS
 
 Lean-sha256 is a proved SHA-256 for Odo, a virtual machine monitor for the seLe4n microkernel, and for lean-boot, the
 firmware of its guests. It is specified and proved in Lean 4, compiled to C and linked into Rust.
-Lean 4.37.1, workspace version `0.1.0`.
+Lean 4.37.1, workspace version `0.2.0`.
 
 ## Commands
 
@@ -37,8 +37,9 @@ for messages in pieces. Leave no stubs for them.
   proved, and only another `Theorems` file imports it. A file past about 2,000 lines becomes a directory of its name.
   If something fits none of the four, stop and ask the maintainer.
 - **The running code is the proved code.** Never write a function of the core a second time in Rust.
-- **A core stands alone.** It works on machine words, allocates nothing, is total on every input, has no loop, and
-  links with no other code or data.
+- **A core stands alone.** It works on machine words and on memory the caller gives it, allocates nothing, is total on
+  every input, has no loop, and links with no other code or data. It reaches memory only through one load and one store,
+  which each take a proof of their bounds.
 - Odo and lean-boot rest proofs on the lemmas here. A renamed lemma or a changed statement breaks them, so say so in
   the pull request.
 - `autoImplicit` is off and every definition has a docstring.
@@ -48,7 +49,7 @@ for messages in pieces. Leave no stubs for them.
 - Rust 1.94.1, `no_std`, no `alloc`, target `aarch64-unknown-none-softfloat`. Nothing panics on any input.
 - `unsafe` appears only in the declarations of the linked core, which its build script writes, and in the bare-metal
   part of the test program. Each has a `// SAFETY:` comment.
-- The loops of `digest_of` follow the model `LeanSha256.Refinement.hash`. Change both together.
+- The loop of `digest_of` follows the model `LeanSha256.Refinement.hash`. Change both together.
 
 ## Dependencies
 

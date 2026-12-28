@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! SHA-256, with a core that is proved in Lean.
 //!
-//! `LeanSha256.Spec` states the hash function of FIPS 180-4. The core computes the padding, the schedule and the
-//! rounds. This crate runs the loops of `LeanSha256.Refinement.hash` around it, in the same order. By
-//! `hash_kept`, those loops compute the hash of every message shorter than 2^61 bytes.
+//! `LeanSha256.Spec` states the hash function of FIPS 180-4. The core computes the padding and works
+//! on a whole block in one call. This crate runs the loop of `LeanSha256.Refinement.hash` over the blocks. By
+//! `hash_kept`, that loop computes the hash of every message shorter than 2^61 bytes.
 //!
 //! The message is read once, in order, and nothing is copied, so a file can be hashed where it lies.
 
@@ -49,46 +49,26 @@ pub fn digest_of(length: u64, mut load: impl FnMut(u64) -> u64) -> Option<Digest
         return None;
     }
     let present = length.div_ceil(8);
-    let mut hash = [0, 1, 2, 3].map(|i| linked::lean_sha256_initial(i));
+    // The hash value in the first four words, and then a block.
+    let [ae, bf, cg, dh] = [0, 1, 2, 3].map(|i| linked::lean_sha256_initial(i));
+    let mut words = [ae, bf, cg, dh, 0, 0, 0, 0, 0, 0, 0, 0];
     for block in 0..linked::lean_sha256_blocks(length) {
-        let window = [0, 1, 2, 3, 4, 5, 6, 7].map(|j| {
+        for (word, j) in words.iter_mut().skip(4).zip(0..) {
             // The length is below 2^61, so this is exact.
             let i = block.wrapping_mul(8).wrapping_add(j);
-            let word = if i < present { load(i) } else { 0 };
-            linked::lean_sha256_input(word, i, length)
-        });
-        let after = rounds(hash, window);
-        for (word, more) in hash.iter_mut().zip(after) {
-            *word = linked::lean_sha256_add(more, *word);
+            let loaded = if i < present { load(i) } else { 0 };
+            *word = linked::lean_sha256_input(loaded, i, length);
         }
+        // Its answer is the address of `words`.
+        let _ = linked::lean_sha256_compress(&mut words);
     }
-    let [ae, bf, cg, dh] = hash;
+    let [ae, bf, cg, dh, ..] = words;
     Some([
         linked::lean_sha256_output(ae, bf, 0),
         linked::lean_sha256_output(cg, dh, 0),
         linked::lean_sha256_output(ae, bf, 1),
         linked::lean_sha256_output(cg, dh, 1),
     ])
-}
-
-/// The 64 rounds on one block, two for each pair of the schedule.
-fn rounds(mut hash: [u64; 4], mut window: [u64; 8]) -> [u64; 4] {
-    for step in 0..32_u64 {
-        let [p0, p1, p2, p3, p4, p5, p6, p7] = window;
-        let [ae, bf, cg, dh] = hash;
-        // Below 64, so this is exact.
-        let t = step.wrapping_mul(2);
-        let first = linked::lean_sha256_round(ae, bf, cg, dh, t, p0);
-        let second = linked::lean_sha256_round(first, ae, bf, cg, t.wrapping_add(1), p0);
-        hash = [second, first, ae, bf];
-        let next = if step < 24 {
-            linked::lean_sha256_expand(p0, p1, p4, p5, p7)
-        } else {
-            0
-        };
-        window = [p1, p2, p3, p4, p5, p6, p7, next];
-    }
-    hash
 }
 
 #[cfg(test)]

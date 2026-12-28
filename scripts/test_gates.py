@@ -64,7 +64,7 @@ def plant_core(text, words):
     """Adds an exported function to the core, and to the functions that its Rust face links."""
     def change(tree):
         append(IMPL, text)(tree)
-        replace(FACE_BUILD, "[(&str, &[&str]); 7] = [", f'[(&str, &[&str]); 8] = [("lean_sha256_planted", &{words}),')(tree)
+        replace(FACE_BUILD, "[(&str, &[&str]); 4] = [", f'[(&str, &[&str]); 5] = [("lean_sha256_planted", &{words}),')(tree)
     return change
 
 
@@ -143,6 +143,11 @@ CASES = [
             "  have : x.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp e)\n"
             "  rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]\n  exact Nat.div_lt_self (by omega) (by decide)\n"),
      COMPILED, "recurses"),
+    ("a core that reads memory as it was before a store",
+     append(IMPL, EXPORT + "def LeanSha256.planted (m : LeanSha256.Core.Mem) : LeanSha256.Core.Mem :=\n"
+            "  let n := m.set 0 1\n  n.set 1 (m.get 0)\n"),
+     COMPILED, "changes a reference count"),
+    ("a core that reads past its memory", replace(IMPL, "m.get 11", "m.get 12"), LEAN, "Hash/Impl.lean"),
     ("a core that allocates",
      plant_core(EXPORT + "def LeanSha256.planted (x : UInt64) : UInt64 := (toString x).length.toUInt64\n", '["x"]'),
      FACE, "does not stand alone"),
@@ -150,7 +155,10 @@ CASES = [
      plant_core(DOC + "def LeanSha256.table : UInt64 := (List.range 9).foldl (fun a b => a * 3 + b.toUInt64) 1\n" +
                 EXPORT + "def LeanSha256.planted (x : UInt64) : UInt64 := x + LeanSha256.table\n", '["x"]'),
      FACE, "writable data"),
-    ("a function of another type", replace(FACE_BUILD, '&["p", "q"]', '&["p", "q", "r"]'), FACE, "lean_sha256_add is not"),
+    ("a function of another type", replace(FACE_BUILD, '&["i"]', '&["i", "j"]'), FACE, "lean_sha256_initial is not"),
+    ("a function on memory of another type",
+     replace(FACE_BUILD, "__typeof__({ON_MEMORY}), lean_object *(lean_object *)", "__typeof__({ON_MEMORY}), lean_object *(uint64_t)"),
+     FACE, "lean_sha256_compress is not"),
     ("a core with a wrong constant", replace(IMPL, "0x428a2f98", "0x428a2f99"), FACE, "Hash/Refinement.lean"),
     ("a core with a wrong length", replace(IMPL, "== 7 then length <<< 3", "== 7 then length"), FACE, "Hash/Refinement.lean"),
     ("a wrong constant in the specification too",
@@ -158,9 +166,9 @@ CASES = [
      EXAMPLES, "Examples.lean"),
     ("a wrong constant, by the standard's definition", replace(SPEC, "0xc67178f2]", "0xc67178f3]"),
      ["lake", "build", "LeanSha256.Hash.Theorems"], "Hash/Theorems.lean"),
-    ("a loop that leaves out a pair", replace(FACE_CODE, "if step < 24 {", "if step < 23 {"),
+    ("a loop that puts a block in the wrong place", replace(FACE_CODE, ".skip(4)", ".skip(5)"),
      REPLAY, "whole hashes: after 0 answers, one differs"),
-    ("an answer that is not the specification's", replace("lean/Vectors.lean", "line [2, p0, p1,", "line [2, p1, p0,"),
+    ("an answer that is not the specification's", replace("lean/Vectors.lean", "line [4, p0, p1, 1,", "line [4, p1, p0, 1,"),
      REPLAY, "functions: after 2 answers, one differs"),
     ("vectors that are lost", replace("lean/Vectors.lean", "List.range 257", "List.range 256"),
      REPLAY, "whole hashes: after 256 answers, one differs"),
@@ -169,7 +177,7 @@ CASES = [
      NIST, "hashes, one differs"),
     ("another archive than NIST's", replace("scripts/compare_nist.py", 'ARCHIVE_SHA256 = "9', 'ARCHIVE_SHA256 = "8'),
      NIST, "the archive is not the pinned one"),
-    ("a core that costs too much", replace("rust/lean-sha256-test/src/bare_metal.rs", "BUDGET: u64 = 80", "BUDGET: u64 = 60"),
+    ("a core that costs too much", replace("rust/lean-sha256-test/src/bare_metal.rs", "BUDGET: u64 = 35", "BUDGET: u64 = 30"),
      TARGET, "over budget"),
 ]
 

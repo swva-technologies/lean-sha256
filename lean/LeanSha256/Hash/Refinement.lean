@@ -5,7 +5,7 @@ import LeanSha256.Hash.Spec
 /-!
 # SHA-256: the core meets its specification
 
-`hash` is the loops around the core's functions, as `rust/lean-sha256` runs them.
+`hash` is the loop around the core's functions, as `rust/lean-sha256` runs it.
 -/
 
 namespace LeanSha256.Spec
@@ -93,69 +93,24 @@ end LeanSha256.Spec
 namespace LeanSha256.Refinement
 
 open LeanSha256.Spec
-open LeanSha256.Core (pair first second)
+open LeanSha256.Core (Mem Words pair first second)
 
-/-! ## The loops -/
-
-/-- The hash value as four pairs. -/
-structure Pairs where
-  /-- The words `a` and `e`. -/
-  ae : UInt64
-  /-- The words `b` and `f`. -/
-  bf : UInt64
-  /-- The words `c` and `g`. -/
-  cg : UInt64
-  /-- The words `d` and `h`. -/
-  dh : UInt64
-
-/-- The next eight pairs of the schedule. -/
-structure Window where
-  /-- The pair for this step's two rounds. -/
-  p0 : UInt64
-  /-- The pair one step on. -/
-  p1 : UInt64
-  /-- The pair two steps on. -/
-  p2 : UInt64
-  /-- The pair three steps on. -/
-  p3 : UInt64
-  /-- The pair four steps on. -/
-  p4 : UInt64
-  /-- The pair five steps on. -/
-  p5 : UInt64
-  /-- The pair six steps on. -/
-  p6 : UInt64
-  /-- The pair seven steps on. -/
-  p7 : UInt64
-
-/-- Round `t`. -/
-noncomputable def round (s : Pairs) (t : Nat) (p : UInt64) : Pairs :=
-  ⟨Core.round s.ae s.bf s.cg s.dh (.ofNat t) p, s.ae, s.bf, s.cg⟩
-
-/-- Step `k`: two rounds, and the schedule moves on by a pair. The last eight
-steps need no new pair. -/
-noncomputable def step (x : Pairs × Window) (k : Nat) : Pairs × Window :=
-  let ⟨s, w⟩ := x
-  (round (round s (2 * k) w.p0) (2 * k + 1) w.p0,
-    ⟨w.p1, w.p2, w.p3, w.p4, w.p5, w.p6, w.p7,
-      if k < 24 then Core.expand w.p0 w.p1 w.p4 w.p5 w.p7 else 0⟩)
+/-! ## The loop -/
 
 /-- Block `b` of a message of `length` bytes. `load i` is the message's bytes
 `8 i` to `8 i + 7`, the first in the highest place; those past the end may be
 anything. -/
-noncomputable def block (load : Nat → UInt64) (length : UInt64) (s : Pairs) (b : Nat) : Pairs :=
+noncomputable def block (load : Nat → UInt64) (length : UInt64) (m : Mem) (b : Nat) : Mem :=
   let input := fun j => Core.input (load (8 * b + j)) (.ofNat (8 * b + j)) length
-  let window := ⟨input 0, input 1, input 2, input 3, input 4, input 5, input 6, input 7⟩
-  let after := ((List.range 32).foldl step (s, window)).1
-  ⟨Core.add after.ae s.ae, Core.add after.bf s.bf, Core.add after.cg s.cg,
-    Core.add after.dh s.dh⟩
+  Core.compressCall ((((((((m.set 4 (input 0)).set 5 (input 1)).set 6 (input 2)).set 7 (input 3)).set 8
+    (input 4)).set 9 (input 5)).set 10 (input 6)).set 11 (input 7))
 
 /-- The hash of a message of `length` bytes, in four words. -/
 noncomputable def hash (load : Nat → UInt64) (length : UInt64) : List UInt64 :=
-  let start := ⟨Core.initial 0, Core.initial 1, Core.initial 2,
-    Core.initial 3⟩
-  let s := (List.range (Core.blocks length).toNat).foldl (block load length) start
-  [Core.output s.ae s.bf 0, Core.output s.cg s.dh 0,
-    Core.output s.ae s.bf 1, Core.output s.cg s.dh 1]
+  let start := ⟨#v[Core.initial 0, Core.initial 1, Core.initial 2, Core.initial 3, 0, 0, 0, 0, 0, 0, 0, 0]⟩
+  let m := (List.range (Core.blocks length).toNat).foldl (block load length) start
+  [Core.output (m.get 0) (m.get 1) 0, Core.output (m.get 2) (m.get 3) 0,
+    Core.output (m.get 0) (m.get 1) 1, Core.output (m.get 2) (m.get 3) 1]
 
 /-! ## Pairs -/
 
@@ -196,12 +151,6 @@ theorem second_toNat (p : UInt64) : (second p).toNat = p.toNat % 2 ^ 32 := by
 
 /-! ## Rounds and the schedule -/
 
-/-- The core's table is the specification's. -/
-theorem constant_eq {t : Nat} (h : t < 64) :
-    Core.constant (.ofNat t) = constants.getD t 0 := by
-  have : ∀ t : Fin 64, Core.constant (.ofNat t) = constants.getD t 0 := by decide
-  exact this ⟨t, h⟩
-
 /-- The core chooses with one operation less. -/
 theorem ch_eq (x y z : UInt32) : z ^^^ (x &&& (y ^^^ z)) = ch x y z := by
   unfold ch
@@ -211,89 +160,106 @@ theorem ch_eq (x y z : UInt32) : z ^^^ (x &&& (y ^^^ z)) = ch x y z := by
     BitVec.getElem_and, BitVec.getElem_not]
   cases x.toBitVec[i] <;> cases y.toBitVec[i] <;> cases z.toBitVec[i] <;> rfl
 
-/-- The core finds the majority with one operation less. -/
-theorem maj_eq (x y z : UInt32) : (x &&& y) ||| (z &&& (x ||| y)) = maj x y z := by
+/-- The core finds the majority with one operation less, and half of the next round's. -/
+theorem maj_eq (x y z : UInt32) : y ^^^ ((x ^^^ y) &&& (y ^^^ z)) = maj x y z := by
   unfold maj
   rw [← UInt32.toBitVec_inj]
   ext i
-  simp only [UInt32.toBitVec_xor, UInt32.toBitVec_and, UInt32.toBitVec_or, BitVec.getElem_xor,
-    BitVec.getElem_and, BitVec.getElem_or]
+  simp only [UInt32.toBitVec_xor, UInt32.toBitVec_and, BitVec.getElem_xor, BitVec.getElem_and]
   cases x.toBitVec[i] <;> cases y.toBitVec[i] <;> cases z.toBitVec[i] <;> rfl
 
-/-- The specification's working variables as the core holds them. -/
-noncomputable def pairs (s : State) : Pairs := ⟨pair s.a s.e, pair s.b s.f, pair s.c s.g, pair s.d s.h⟩
-
 /-- A round of the core is a round of the specification. -/
-theorem round_eq_spec (s : State) {t : Nat} (ht : t < 64) (x y : UInt32) :
-    round (pairs s) t (pair x y) =
-      pairs (Spec.round s (constants.getD t 0) (if t % 2 = 0 then x else y)) := by
-  have hw : (UInt64.ofNat t &&& 1 == 0) = decide (t % 2 = 0) := by
-    have : ∀ t : Fin 64, (UInt64.ofNat t &&& 1 == 0) = decide (t.val % 2 = 0) := by decide
-    exact this ⟨t, ht⟩
-  unfold round pairs Core.round Spec.round
-  simp only [first_pair, second_pair, constant_eq ht, ch_eq, maj_eq, hw, decide_eq_true_eq]
+theorem round_eq_spec (s : State) (k w : UInt32) : Core.round s k w = Spec.round s k w := by
+  unfold Core.round Spec.round
+  simp only [ch_eq, maj_eq]
   rfl
 
-/-- The core's next pair of the schedule is the specification's next two words. -/
-theorem expand_eq_spec (blk : Nat → UInt32) {k : Nat} (hk : k + 8 < 32) :
+/-- The words `16 q` to `16 q + 15` of a block's schedule. -/
+noncomputable def wordsOf (blk : Nat → UInt32) (q : Nat) : Words :=
+  let w := fun i => (schedule blk 64).getD (16 * q + i) 0
+  ⟨w 0, w 1, w 2, w 3, w 4, w 5, w 6, w 7, w 8, w 9, w 10, w 11, w 12, w 13, w 14, w 15⟩
+
+/-- A word of the core's schedule is the specification's. -/
+theorem expand_eq_spec (blk : Nat → UInt32) {t : Nat} (ht : t + 16 < 64) :
     let w := fun t => (schedule blk 64).getD t 0
-    let p := fun i => pair (w (2 * i)) (w (2 * i + 1))
-    Core.expand (p k) (p (k + 1)) (p (k + 4)) (p (k + 5)) (p (k + 7)) = p (k + 8) := by
-  intro w p
-  have h0 : w (2 * (k + 8)) = smallSigma1 (w (2 * (k + 7))) + w (2 * (k + 4) + 1) +
-      smallSigma0 (w (2 * k + 1)) + w (2 * k) := by
-    show (schedule blk 64).getD _ 0 = _
-    rw [schedule_word blk (by omega), ite_eq_right (by omega)]
-    rfl
-  have h1 : w (2 * (k + 8) + 1) = smallSigma1 (w (2 * (k + 7) + 1)) + w (2 * (k + 5)) +
-      smallSigma0 (w (2 * (k + 1))) + w (2 * k + 1) := by
-    show (schedule blk 64).getD _ 0 = _
-    rw [schedule_word blk (by omega), ite_eq_right (by omega)]
-    rfl
-  show Core.expand _ _ _ _ _ = pair (w _) (w _)
-  rw [h0, h1]
-  unfold Core.expand
-  simp only [p, first_pair, second_pair]
+    Core.expand (w t) (w (t + 1)) (w (t + 9)) (w (t + 14)) = w (t + 16) := by
+  intro w
+  show _ = (schedule blk 64).getD _ 0
+  rw [schedule_word blk ht, ite_eq_right (by omega)]
   rfl
+
+/-- The core's next sixteen words are the specification's. -/
+theorem next_eq_spec (blk : Nat → UInt32) {q : Nat} (hq : q < 3) :
+    (wordsOf blk q).next = wordsOf blk (q + 1) := by
+  have e := fun i (hi : i < 16) => expand_eq_spec blk (t := 16 * q + i) (by omega)
+  simp only [Nat.add_assoc] at e
+  unfold Words.next wordsOf
+  simp only [Nat.mul_add, Nat.add_assoc, Nat.mul_one, Nat.reduceAdd]
+  simp only [e 0 (by decide), e 1 (by decide), e 2 (by decide), e 3 (by decide), e 4 (by decide), e 5 (by decide), e 6 (by decide), e 7 (by decide), e 8 (by decide), e 9 (by decide), e 10 (by decide), e 11 (by decide), e 12 (by decide), e 13 (by decide), e 14 (by decide), e 15 (by decide)]
 
 /-- The working variables after `n` rounds. -/
 noncomputable def after (blk : Nat → UInt32) (s : State) (n : Nat) : State :=
   (List.range n).foldl
     (fun s t => Spec.round s (constants.getD t 0) ((schedule blk 64).getD t 0)) s
 
-/-- What the loop holds before step `k`: the working variables after `2 k`
-rounds, and the pairs of the schedule still to come. -/
-theorem steps_eq_spec (blk : Nat → UInt32) (s : State) (window : Window) :
-    let w := fun t => (schedule blk 64).getD t 0
-    let p := fun i => pair (w (2 * i)) (w (2 * i + 1))
-    (window = ⟨p 0, p 1, p 2, p 3, p 4, p 5, p 6, p 7⟩) → ∀ k ≤ 32,
-      let x := (List.range k).foldl step (pairs s, window)
-      x.1 = pairs (after blk s (2 * k)) ∧ (k < 32 → x.2.p0 = p k) ∧
-        (k + 1 < 32 → x.2.p1 = p (k + 1)) ∧ (k + 2 < 32 → x.2.p2 = p (k + 2)) ∧
-        (k + 3 < 32 → x.2.p3 = p (k + 3)) ∧ (k + 4 < 32 → x.2.p4 = p (k + 4)) ∧
-        (k + 5 < 32 → x.2.p5 = p (k + 5)) ∧ (k + 6 < 32 → x.2.p6 = p (k + 6)) ∧
-        (k + 7 < 32 → x.2.p7 = p (k + 7)) := by
-  intro w p hw k hk
-  induction k with
-  | zero => subst hw; simp [after]
-  | succ k ih =>
-    obtain ⟨hs, h0, h1, h2, h3, h4, h5, h6, h7⟩ := ih (by omega)
-    rw [List.range_succ, List.foldl_append]
-    generalize (List.range k).foldl step (pairs s, window) = x at *
-    obtain ⟨r, v⟩ := x
-    simp only at hs h0 h1 h2 h3 h4 h5 h6 h7
-    simp only [List.foldl_cons, List.foldl_nil, step]
-    refine ⟨?_, fun h => h1 h, fun h => h2 (by omega), fun h => h3 (by omega),
-      fun h => h4 (by omega), fun h => h5 (by omega), fun h => h6 (by omega),
-      fun h => h7 (by omega), fun h => ?_⟩
-    · rw [hs, h0 (by omega), round_eq_spec _ (by omega), round_eq_spec _ (by omega),
-        ite_eq_left (by omega), ite_eq_right (by omega), show 2 * (k + 1) = 2 * k + 1 + 1 by omega]
-      unfold after
-      rw [List.range_succ, List.foldl_append, List.range_succ, List.foldl_append]
-      rfl
-    · rw [ite_eq_left (by omega), h0 (by omega), h1 (by omega), h4 (by omega), h5 (by omega),
-        h7 (by omega)]
-      exact expand_eq_spec blk (by omega)
+/-- One more round. -/
+theorem after_succ (blk : Nat → UInt32) (s : State) (n : Nat) : after blk s (n + 1) =
+    Spec.round (after blk s n) (constants.getD n 0) ((schedule blk 64).getD n 0) := by
+  simp [after, List.range_succ]
+
+/-- Sixteen rounds of the core are sixteen of the specification. -/
+theorem sixteen_eq_spec (blk : Nat → UInt32) (s : State) (q : Nat) :
+    let k := fun i => constants.getD (16 * q + i) 0
+    Core.sixteen (after blk s (16 * q)) (wordsOf blk q) (k 0) (k 1) (k 2) (k 3) (k 4) (k 5) (k 6) (k 7)
+      (k 8) (k 9) (k 10) (k 11) (k 12) (k 13) (k 14) (k 15) = after blk s (16 * (q + 1)) := by
+  intro k
+  show _ = after blk s (16 * q + 15 + 1)
+  unfold Core.sixteen wordsOf
+  simp only [round_eq_spec, k, after_succ]
+  rfl
+
+/-- **The core's `compress` is the specification's.** A core with memory of its own rests on this. -/
+theorem compress_eq_spec (s : State) (blk : Nat → UInt32) :
+    Core.compress s ⟨blk 0, blk 1, blk 2, blk 3, blk 4, blk 5, blk 6, blk 7, blk 8, blk 9, blk 10, blk 11,
+      blk 12, blk 13, blk 14, blk 15⟩ = Spec.compress s blk := by
+  have h0 : (⟨blk 0, blk 1, blk 2, blk 3, blk 4, blk 5, blk 6, blk 7, blk 8, blk 9, blk 10, blk 11,
+      blk 12, blk 13, blk 14, blk 15⟩ : Words) = wordsOf blk 0 := by
+    have e := fun i (hi : i < 16) => (schedule_word blk (t := i) (n := 64) (by omega)).trans (ite_eq_left hi)
+    unfold wordsOf
+    simp only [Nat.mul_zero, Nat.zero_add]
+    simp only [e 0 (by decide), e 1 (by decide), e 2 (by decide), e 3 (by decide), e 4 (by decide), e 5 (by decide), e 6 (by decide), e 7 (by decide), e 8 (by decide), e 9 (by decide), e 10 (by decide), e 11 (by decide), e 12 (by decide), e 13 (by decide), e 14 (by decide), e 15 (by decide)]
+  have r0 := sixteen_eq_spec blk s 0
+  have r1 := sixteen_eq_spec blk s 1
+  have r2 := sixteen_eq_spec blk s 2
+  have r3 := sixteen_eq_spec blk s 3
+  have start : after blk s (16 * 0) = s := rfl
+  rw [start] at r0
+  have last : Spec.compress s blk = (after blk s (16 * (3 + 1))).add s := rfl
+  rw [last, ← r3, ← r2, ← r1, ← r0, ← next_eq_spec blk (q := 2) (by decide),
+    ← next_eq_spec blk (q := 1) (by decide), ← next_eq_spec blk (q := 0) (by decide), ← h0]
+  rfl
+
+/-! ## Memory -/
+
+/-- The first four words of the memory are a hash value. -/
+def Holds (m : Mem) (s : State) : Prop :=
+  m.words[0] = pair s.a s.e ∧ m.words[1] = pair s.b s.f ∧ m.words[2] = pair s.c s.g ∧
+    m.words[3] = pair s.d s.h
+
+/-- `compressCall` puts the specification's next hash value where the last one was. -/
+theorem compressCall_eq_spec {m : Mem} {s : State} (hs : Holds m s) (blk : Nat → UInt32)
+    (hb : ∀ j (h : j < 8), m.words[4 + j] = pair (blk (2 * j)) (blk (2 * j + 1))) :
+    Holds (Core.compressCall m) (Spec.compress s blk) := by
+  obtain ⟨h0, h1, h2, h3⟩ := hs
+  have b0 := hb 0 (by decide); have b1 := hb 1 (by decide); have b2 := hb 2 (by decide)
+  have b3 := hb 3 (by decide); have b4 := hb 4 (by decide); have b5 := hb 5 (by decide)
+  have b6 := hb 6 (by decide); have b7 := hb 7 (by decide)
+  simp only [Nat.reduceAdd, Nat.reduceMul] at b0 b1 b2 b3 b4 b5 b6 b7
+  rw [← compress_eq_spec]
+  unfold Core.compressCall Holds
+  simp only [Mem.get, Mem.set, UInt64.reduceToNat, h0, h1, h2, h3, b0, b1, b2, b3, b4, b5, b6, b7, first_pair,
+    second_pair]
+  simp
 
 /-! ## Padding -/
 
@@ -465,39 +431,33 @@ theorem input_eq_spec {load : Nat → UInt64} {m : List UInt8} (hload : Loads lo
 
 /-- A block of the core's loop is a block of the specification's. -/
 theorem block_eq_spec {load : Nat → UInt64} {m : List UInt8} (hload : Loads load m)
-    (hm : m.length < 2 ^ 61) (s : State) {b : Nat} (hb : b < (pad m).length / 64) :
-    block load (.ofNat m.length) (pairs s) b =
-      pairs (compress s fun t => wordAt (pad m) (64 * b + 4 * t)) := by
-  let blk := fun t => wordAt (pad m) (64 * b + 4 * t)
+    (hm : m.length < 2 ^ 61) {x : Mem} {s : State} (hs : Holds x s) {b : Nat}
+    (hb : b < (pad m).length / 64) :
+    Holds (block load (.ofNat m.length) x b)
+      (compress s fun t => wordAt (pad m) (64 * b + 4 * t)) := by
   have hin : ∀ j < 8, Core.input (load (8 * b + j)) (.ofNat (8 * b + j)) (.ofNat m.length) =
-      pair ((schedule blk 64).getD (2 * j) 0) ((schedule blk 64).getD (2 * j + 1) 0) := by
+      pair (wordAt (pad m) (64 * b + 4 * (2 * j))) (wordAt (pad m) (64 * b + 4 * (2 * j + 1))) := by
     intro j hj
-    rw [input_eq_spec hload hm (by omega), schedule_word blk (by omega),
-      schedule_word blk (by omega), ite_eq_left (by omega), ite_eq_left (by omega)]
-    show _ = pair (wordAt _ _) (wordAt _ _)
-    rw [show 8 * (8 * b + j) = 64 * b + 4 * (2 * j) by omega,
+    rw [input_eq_spec hload hm (by omega), show 8 * (8 * b + j) = 64 * b + 4 * (2 * j) by omega,
       show 64 * b + 4 * (2 * j) + 4 = 64 * b + 4 * (2 * j + 1) by omega]
-  have h := (steps_eq_spec blk s _ rfl 32 (Nat.le_refl _)).1
-  unfold block
-  simp only
-  rw [hin 0 (by omega), hin 1 (by omega), hin 2 (by omega), hin 3 (by omega), hin 4 (by omega),
-    hin 5 (by omega), hin 6 (by omega), hin 7 (by omega), h]
-  unfold compress pairs Core.add State.add
-  simp only [first_pair, second_pair]
-  rfl
+  obtain ⟨h0, h1, h2, h3⟩ := hs
+  refine compressCall_eq_spec ?_ _ fun j hj => ?_
+  · simp [Holds, Mem.set, h0, h1, h2, h3]
+  · rw [← hin j hj]
+    have : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+    rcases this with h | h | h | h | h | h | h | h <;> subst h <;> simp [Mem.set]
 
 /-- The core's loop over the blocks is the specification's. -/
 theorem blocks_foldl {load : Nat → UInt64} {m : List UInt8} (hload : Loads load m)
-    (hm : m.length < 2 ^ 61) (s : State) : ∀ n ≤ (pad m).length / 64,
-      (List.range n).foldl (block load (.ofNat m.length)) (pairs s) =
-        pairs ((List.range n).foldl
-          (fun s i => compress s fun t => wordAt (pad m) (64 * i + 4 * t)) s) := by
+    (hm : m.length < 2 ^ 61) {x : Mem} {s : State} (hs : Holds x s) : ∀ n ≤ (pad m).length / 64,
+      Holds ((List.range n).foldl (block load (.ofNat m.length)) x)
+        ((List.range n).foldl (fun s i => compress s fun t => wordAt (pad m) (64 * i + 4 * t)) s) := by
   intro n hn
   induction n with
-  | zero => rfl
+  | zero => exact hs
   | succ n ih =>
-    rw [List.range_succ, List.foldl_append, List.foldl_append, ih (by omega)]
-    exact block_eq_spec hload hm _ (by omega)
+    rw [List.range_succ, List.foldl_append, List.foldl_append]
+    exact block_eq_spec hload hm (ih (by omega)) (by omega)
 
 /-- A word's bytes reversed, as a number. -/
 theorem reverse_toNat (w : UInt32) : (Core.reverse w).toNat =
@@ -559,32 +519,33 @@ theorem reversed_pair (x y : UInt32) :
 
 /-- What the core puts out is what `State.word` has. -/
 theorem output_eq_spec (s : State) :
-    let p := pairs s
-    [Core.output p.ae p.bf 0, Core.output p.cg p.dh 0,
-      Core.output p.ae p.bf 1, Core.output p.cg p.dh 1] =
+    [Core.output (pair s.a s.e) (pair s.b s.f) 0, Core.output (pair s.c s.g) (pair s.d s.h) 0,
+      Core.output (pair s.a s.e) (pair s.b s.f) 1, Core.output (pair s.c s.g) (pair s.d s.h) 1] =
       (List.range 4).map s.word := by
   have h0 : ∀ p q, Core.output p q 0 =
     pair (Core.reverse (first q)) (Core.reverse (first p)) := fun _ _ => rfl
   have h1 : ∀ p q, Core.output p q 1 =
     pair (Core.reverse (second q)) (Core.reverse (second p)) := fun _ _ => rfl
-  simp only [pairs, h0, h1, first_pair, second_pair, reversed_pair]
+  simp only [h0, h1, first_pair, second_pair, reversed_pair]
   rfl
 
-/-- **Refinement.**  The core's loops compute the hash of every message the
+/-- **Refinement.**  The core's loop computes the hash of every message the
 standard allows. -/
 theorem sha256_eq_spec {load : Nat → UInt64} {m : List UInt8} (hload : Loads load m)
     (hm : m.length < 2 ^ 61) :
     hash load (.ofNat m.length) = (List.range 4).map (digest m).word := by
-  have hs : (⟨Core.initial 0, Core.initial 1, Core.initial 2,
-      Core.initial 3⟩ : Pairs) = pairs initial := by
-    simp only [pairs, Pairs.mk.injEq]
+  have hs : Holds ⟨#v[Core.initial 0, Core.initial 1, Core.initial 2, Core.initial 3, 0, 0, 0, 0, 0, 0,
+      0, 0]⟩ initial := by
+    unfold Holds
     decide
   unfold hash
   simp only
-  rw [blocks_eq_spec m hm, hs, blocks_foldl hload hm initial _ (Nat.le_refl _)]
+  rw [blocks_eq_spec m hm]
+  obtain ⟨h0, h1, h2, h3⟩ := blocks_foldl hload hm hs _ (Nat.le_refl _)
+  simp only [Mem.get, UInt64.reduceToNat, h0, h1, h2, h3]
   exact output_eq_spec _
 
-/-- The core's loops keep the promise. -/
+/-- The core's loop keeps the promise. -/
 theorem hash_kept : Spec.Promise hash := ⟨fun _ _ => sha256_eq_spec⟩
 
 end LeanSha256.Refinement

@@ -10,7 +10,7 @@ from rust_tools import build
 # With `-icount`, the counts of instructions are exact.
 MACHINE = ["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a76", "-m", "128M", "-smp", "1", "-icount", "shift=0",
            "-nodefaults", "-nographic", "-semihosting-config", "enable=on,target=native", "-kernel"]
-WANTED = ["functions: 10808 answers agree\n", "whole hashes: 257 answers agree\n", "65536 bytes: "]
+WANTED = ["functions: 8564 answers agree\n", "whole hashes: 257 answers agree\n", "65536 bytes: "]
 
 
 def main():
