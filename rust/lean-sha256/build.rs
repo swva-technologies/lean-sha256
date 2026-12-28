@@ -15,8 +15,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The core's function that works on twelve words of the caller's memory, in place. It gives back their address.
-const ON_MEMORY: &str = "lean_sha256_compress";
+/// The core's functions that together give the next hash value, in the order of its words. Each takes the twelve
+/// words of the hash value and the block. Lean allocates to return more than one word, so there are four.
+const NEXT: [&str; 4] = [
+    "lean_sha256_next_ae",
+    "lean_sha256_next_bf",
+    "lean_sha256_next_cg",
+    "lean_sha256_next_dh",
+];
+
+/// Their parameters.
+const PAIRS: [&str; 12] = [
+    "ae", "bf", "cg", "dh", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11",
+];
+
+/// The function in C that calls all four and gives their answers together. All of them are inlined into it, so the
+/// compiler sees that they do the same rounds, and does them once.
+const COMPRESS: &str = "lean_sha256_compress";
 
 /// The core's other functions and their parameters. Each parameter is a 64-bit word, and so is each answer.
 const FUNCTIONS: [(&str, &[&str]); 4] = [
@@ -55,26 +70,29 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let generated = root.join(".lake/build/ir/LeanSha256/Hash/Impl.c");
     let mut source = format!("#include \"{}\"\n", generated.display());
-    let mut calls = String::from(
-        "// SAFETY: a C assertion made from the same list holds each function to its type. The functions link with\n\
-         // nothing, so they reach no state, and have no condition. All but one are pure: they take and give words.\n\
-         // That one loads and stores 64-bit words of the memory it is given, each with a proof in Lean that its\n\
-         // index is below twelve, and keeps no address of it.\n\
-         unsafe extern \"C\" {\n",
-    );
+    for name in NEXT {
+        source.push_str(&typed(name, PAIRS.len()));
+    }
+    let given = PAIRS.join(", ");
     source.push_str(&format!(
-        "_Static_assert(__builtin_types_compatible_p(__typeof__({ON_MEMORY}), lean_object *(lean_object *)), \
-         \"{ON_MEMORY} is not lean_object *(lean_object *)\");\n"
+        "struct lean_sha256_words {{ uint64_t words[4]; }};\n\
+         __attribute__((flatten)) struct lean_sha256_words {COMPRESS}(uint64_t {}) {{\n    \
+         return (struct lean_sha256_words) {{{{ {} }}}};\n}}\n",
+        PAIRS.join(", uint64_t "),
+        NEXT.map(|name| format!("{name}({given})")).join(", ")
     ));
-    calls.push_str(&format!(
-        "    /// The core's function.\n    pub(crate) safe fn {ON_MEMORY}(words: &mut [u64; 12]) -> *mut u64;\n"
-    ));
+    let mut calls = format!(
+        "/// The four words of a hash value.\n#[repr(C)]\npub(crate) struct Words {{\n    \
+         /// The words.\n    pub(crate) words: [u64; 4],\n}}\n\
+         // SAFETY: a C assertion made from the same list holds each function to its type, and `{COMPRESS}` is\n\
+         // written from that list too. The functions are pure: they take and give words, have no condition and link\n\
+         // with nothing, so they reach no state.\n\
+         unsafe extern \"C\" {{\n    \
+         /// The core's next hash value.\n    pub(crate) safe fn {COMPRESS}({}: u64) -> Words;\n",
+        PAIRS.join(": u64, ")
+    );
     for (name, parameters) in FUNCTIONS {
-        let words = vec!["uint64_t"; parameters.len()].join(", ");
-        source.push_str(&format!(
-            "_Static_assert(__builtin_types_compatible_p(__typeof__({name}), uint64_t({words})), \
-             \"{name} is not uint64_t({words})\");\n"
-        ));
+        source.push_str(&typed(name, parameters.len()));
         calls.push_str(&format!(
             "    /// The core's function.\n    pub(crate) safe fn {name}({}: u64) -> u64;\n",
             parameters.join(": u64, ")
@@ -104,7 +122,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg(&object))?;
     run(Command::new(tools.join("bin/ld.lld"))
         .arg("--gc-sections")
-        .arg(format!("--undefined={ON_MEMORY}"))
+        .arg(format!("--undefined={COMPRESS}"))
         .args(FUNCTIONS.map(|(name, _)| format!("--undefined={name}")))
         .args(["--entry", "0", "-T"])
         .arg(here.join("alone.ld"))
@@ -123,6 +141,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rustc-link-search=native={}", out.display());
     println!("cargo::rustc-link-lib=static=lean_sha256_core");
     Ok(())
+}
+
+/// A C assertion that a function which Lean made takes so many 64-bit words and gives one.
+fn typed(name: &str, parameters: usize) -> String {
+    let words = vec!["uint64_t"; parameters].join(", ");
+    format!(
+        "_Static_assert(__builtin_types_compatible_p(__typeof__({name}), uint64_t({words})), \
+         \"{name} is not uint64_t({words})\");\n"
+    )
 }
 
 /// The compiler flags that match a Rust target's code.

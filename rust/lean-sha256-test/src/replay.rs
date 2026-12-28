@@ -29,10 +29,10 @@ pub(crate) fn functions() -> Outcome {
         let answer = match function {
             0 => {
                 let (words, wanted) = numbers.get(1..)?.split_first_chunk::<12>()?;
-                let mut left = *words;
-                let _ = linked::lean_sha256_compress(&mut left);
-                // The block stays as it was.
-                return Some(left.get(..4)? == wanted && left.get(4..)? == words.get(4..)?);
+                let [ae, bf, cg, dh, p4, p5, p6, p7, p8, p9, p10, p11] = *words;
+                let next =
+                    linked::lean_sha256_compress(ae, bf, cg, dh, p4, p5, p6, p7, p8, p9, p10, p11);
+                return Some(next.words == wanted);
             }
             1 => linked::lean_sha256_input(a, b, c),
             2 => linked::lean_sha256_blocks(a),

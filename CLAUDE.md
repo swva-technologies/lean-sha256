@@ -7,7 +7,7 @@ These rules bind every contributor, human or agent. Decisions are in `docs/DECIS
 
 Lean-sha256 is a proved SHA-256 for Odo, a virtual machine monitor for the seLe4n microkernel, and for lean-boot, the
 firmware of its guests. It is specified and proved in Lean 4, compiled to C and linked into Rust.
-Lean 4.37.1, workspace version `0.2.0`.
+Lean 4.37.1, workspace version `0.3.0`.
 
 ## Commands
 
@@ -37,9 +37,8 @@ for messages in pieces. Leave no stubs for them.
   proved, and only another `Theorems` file imports it. A file past about 2,000 lines becomes a directory of its name.
   If something fits none of the four, stop and ask the maintainer.
 - **The running code is the proved code.** Never write a function of the core a second time in Rust.
-- **A core stands alone.** It works on machine words and on memory the caller gives it, allocates nothing, is total on
-  every input, has no loop, and links with no other code or data. It reaches memory only through one load and one store,
-  which each take a proof of their bounds.
+- **A core stands alone.** It works on machine words, allocates nothing, is total on every input, has no loop,
+  reaches no memory, quotes no text in C, and links with no other code or data.
 - Odo and lean-boot rest proofs on the lemmas here. A renamed lemma or a changed statement breaks them, so say so in
   the pull request.
 - `autoImplicit` is off and every definition has a docstring.

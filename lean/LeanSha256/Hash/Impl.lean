@@ -8,38 +8,18 @@ import LeanSha256.Hash.Spec
 the compiler sees them together, keeps the words in registers and works out a round's constant beforehand. It is
 inlined where it is used, so a core that keeps its words elsewhere can use it at no cost.
 
-`compressCall` is the form that `rust/lean-sha256` links. Lean allocates to return more than one word, so it
-works in twelve words of memory that the caller owns (`Mem`). Two 32-bit words travel in one 64-bit word, the first
-in its high half. The hash value is four such pairs: `a` with `e`, `b` with `f`, `c` with `g` and `d` with `h`. The
-block is eight more, in order.
+Lean allocates to return more than one word, so four functions each give one word of the answer. A function in C that
+`rust/lean-sha256/build.rs` writes calls all four and gives the four words together. The compiler sees there that
+they do the same rounds, and does them once. So no function here reaches memory, and nothing here is trusted to match
+C text.
 
-The two `extern` definitions of `Mem` are trusted: nothing proves that the C text does what the Lean definition
-beside it says. Two facts make them right.
-
-* **Bounds.** Each access takes a proof that the index is below twelve.
-* **One owner.** A store in place is right only if nothing still uses the old contents. Lean's compiler shares a
-  value by changing its reference count, and the audit of the compiled form refuses that. A core that did it would not
-  link either.
+Two 32-bit words travel in one 64-bit word, the first in its high half. The hash value is four such pairs: `a` with
+`e`, `b` with `f`, `c` with `g` and `d` with `h`. The block is eight more, in order.
 -/
 
 namespace LeanSha256.Core
 
 open LeanSha256.Spec (State)
-
-/-! ## Memory -/
-
-/-- The words that a block is worked on in: four of the hash value, and eight of the block. -/
-structure Mem where
-  /-- Their contents, in the model only. In the compiled code a `Mem` is their address. -/
-  words : Vector UInt64 12
-
-/-- Loads word `i`. -/
-@[extern c inline "((uint64_t const *)#1)[#2]"]
-def Mem.get (m : @& Mem) (i : UInt64) (h : i.toNat < 12 := by decide) : UInt64 := m.words[i.toNat]
-
-/-- Stores `v` at word `i`. -/
-@[extern c inline "(((uint64_t *)#1)[#2] = #3, #1)"]
-def Mem.set (m : Mem) (i v : UInt64) (h : i.toNat < 12 := by decide) : Mem := ⟨m.words.set i.toNat v⟩
 
 /-! ## Pairs and the block -/
 
@@ -164,29 +144,36 @@ round uses half of this round's work again. -/
     0x748f82ee 0x78a5636f 0x84c87814 0x8cc70208 0x90befffa 0xa4506ceb 0xbef9a3f7 0xc67178f2
   ⟨x.a + s.a, x.b + s.b, x.c + s.c, x.d + s.d, x.e + s.e, x.f + s.f, x.g + s.g, x.h + s.h⟩
 
-/-- `compress` on memory: words 0 to 3 are the hash value, and 4 to 11 the block, which stays as it is. -/
-@[export lean_sha256_compress]
-def compressCall (m : Mem) : Mem :=
-  let p0 := m.get 0
-  let p1 := m.get 1
-  let p2 := m.get 2
-  let p3 := m.get 3
-  let p4 := m.get 4
-  let p5 := m.get 5
-  let p6 := m.get 6
-  let p7 := m.get 7
-  let p8 := m.get 8
-  let p9 := m.get 9
-  let p10 := m.get 10
-  let p11 := m.get 11
-  let s := compress
+/-- `compress` on pairs: `p0` to `p3` are the hash value, and `p4` to `p11` the block. -/
+@[inline] def compressPairs (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 : UInt64) : State :=
+  compress
     ⟨first p0, first p1, first p2, first p3, second p0, second p1, second p2, second p3⟩
     ⟨first p4, second p4, first p5, second p5, first p6, second p6, first p7, second p7,
       first p8, second p8, first p9, second p9, first p10, second p10, first p11, second p11⟩
-  let m := m.set 0 (pair s.a s.e)
-  let m := m.set 1 (pair s.b s.f)
-  let m := m.set 2 (pair s.c s.g)
-  m.set 3 (pair s.d s.h)
+
+/-- The first pair of the next hash value. -/
+@[export lean_sha256_next_ae]
+def nextAE (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 : UInt64) : UInt64 :=
+  let s := compressPairs p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11
+  pair s.a s.e
+
+/-- The second pair of the next hash value. -/
+@[export lean_sha256_next_bf]
+def nextBF (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 : UInt64) : UInt64 :=
+  let s := compressPairs p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11
+  pair s.b s.f
+
+/-- The third pair of the next hash value. -/
+@[export lean_sha256_next_cg]
+def nextCG (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 : UInt64) : UInt64 :=
+  let s := compressPairs p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11
+  pair s.c s.g
+
+/-- The fourth pair of the next hash value. -/
+@[export lean_sha256_next_dh]
+def nextDH (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 : UInt64) : UInt64 :=
+  let s := compressPairs p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11
+  pair s.d s.h
 
 /-! ## Before and after the blocks -/
 
