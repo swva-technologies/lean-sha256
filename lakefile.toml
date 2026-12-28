@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+name = "LeanSha256"
+version = "0.1.0"
+defaultTargets = ["LeanSha256", "LeanSha256Audit"]
+srcDir = "lean"
+
+# The specification, the core and the proof.
+[[lean_lib]]
+name = "LeanSha256"
+leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
+
+# Building this library checks the one above.
+[[lean_lib]]
+name = "LeanSha256Audit"
+roots = ["LeanSha256Audit.Audit", "LeanSha256Audit.Compiled", "LeanSha256Audit.Examples", "LeanSha256Audit.Kept", "LeanSha256Audit.Layout", "LeanSha256Audit.Roles"]
+leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
+
+# Prints the specification's answers for the test program, `rust/lean-sha256-test`.
+[[lean_exe]]
+name = "vectors"
+root = "Vectors"
+leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }

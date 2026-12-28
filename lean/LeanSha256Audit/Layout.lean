@@ -1,0 +1,62 @@
+-- SPDX-License-Identifier: MIT
+import LeanSha256
+import LeanSha256Audit.Roles
+
+/-!
+# Audit of the layout
+
+Elaborating this file fails unless every module of `LeanSha256` has a place in the layout that
+`LeanSha256Audit.Roles` describes and imports only what its role may. It reads the modules and their imports from
+Lean's own environment.
+
+* A `Spec` imports only `Spec` files, so a reader of a promise never needs the code or a proof.
+* Nothing but a `Theorems` file imports a `Theorems` file.
+* No file is empty. One that has parts holds nothing itself and imports them all.
+
+`LeanSha256Audit.Compiled` checks that what is linked is only in `Impl` files.
+-/
+
+namespace LeanSha256Audit
+
+open Lean Elab Command
+
+/-- Whether a module of the first role may import one of the second. -/
+def mayImport : Role → Role → Bool
+  | .theorems, _ => true
+  | _, .theorems => false
+  | .spec, role => role == .spec
+  | .impl, _ | .refinement, _ => true
+
+run_cmd do
+  let env ← getEnv
+  let names := env.header.moduleNames
+  let mut wrong : Array String := #[]
+  let mut checked : Nat := 0
+  for h : i in [0:names.size] do
+    let name := names[i]
+    unless name.getRoot == `LeanSha256 do continue
+    let data := env.header.moduleData[i]!
+    let imported := data.imports.map (·.module)
+    checked := checked + 1
+    if name == `LeanSha256 then
+      unless data.constNames.isEmpty do wrong := wrong.push s!"{name} may only import"
+      continue
+    let some role := roleOf? name
+      | wrong := wrong.push s!"{name} is outside the layout"
+        continue
+    for other in imported do
+      let some role' := roleOf? other | continue
+      unless mayImport role role' do wrong := wrong.push s!"{name} may not import {other}"
+    let parts := names.filter fun n => n.getPrefix == name
+    if parts.isEmpty then
+      if data.constNames.isEmpty then wrong := wrong.push s!"{name} is empty"
+    else
+      unless data.constNames.isEmpty do wrong := wrong.push s!"{name} has parts, so it may only import"
+      for part in parts do
+        unless imported.contains part do wrong := wrong.push s!"{name} does not import its part {part}"
+  if checked < 2 then wrong := wrong.push "no modules found: the audit read nothing"
+  unless wrong.isEmpty do
+    throwError m!"layout audit failed:\n{"\n".intercalate wrong.toList}"
+  logInfo m!"layout audit: {checked} modules in their places"
+
+end LeanSha256Audit

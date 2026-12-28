@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "lean-sha256"
+description = "Rust face of the proved SHA-256"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# Tells the build script of the test program where the declarations are.
+links = "lean_sha256"
+
+[lints]
+workspace = true
