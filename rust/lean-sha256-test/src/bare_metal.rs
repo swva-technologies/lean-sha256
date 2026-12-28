@@ -14,8 +14,8 @@ use crate::replay_all;
 
 /// How many bytes are hashed to count instructions.
 const BYTES: u64 = 65_536;
-/// The most instructions for each byte. It is Odo's budget.
-const BUDGET: u64 = 80;
+/// The most instructions for each byte (decision D7).
+const BUDGET: u64 = 35;
 
 global_asm!(
     ".section .text.entry, \"ax\"",

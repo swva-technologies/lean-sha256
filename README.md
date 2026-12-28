@@ -8,9 +8,9 @@ guests, uses it for Secure Boot.
 
 | Attribute | Value |
 |-----------|-------|
-| Version | `0.1.0` |
-| Proved | the loops around the linked functions compute the hash of FIPS 180-4, for every message shorter than 2^61 bytes |
-| Tested | the linked code against its specification and NIST's vectors; its cost against a budget of 80 instructions a byte |
+| Version | `0.2.0` |
+| Proved | the loop around the linked functions computes the hash of FIPS 180-4, for every message shorter than 2^61 bytes |
+| Tested | the linked code against its specification and NIST's vectors; its cost, 31.1 instructions a byte, against a budget of 35 |
 | Target | `aarch64-unknown-none-softfloat`, first on a Cortex-A76 |
 | License | MIT |
 
@@ -21,8 +21,8 @@ It has no HMAC, no other hash and no file I/O. It does not use the processor's S
 | Path | Holds |
 |---|---|
 | [`Hash/Spec.lean`](lean/LeanSha256/Hash/Spec.lean) | **start here:** what SHA-256 is, and what is promised |
-| [`Hash/Impl.lean`](lean/LeanSha256/Hash/Impl.lean) | the seven functions that run. They work on pairs of 32-bit words and allocate nothing |
-| [`Hash/Refinement.lean`](lean/LeanSha256/Hash/Refinement.lean) | the proof, and `hash`, a model of the loops that the Rust crate runs |
+| [`Hash/Impl.lean`](lean/LeanSha256/Hash/Impl.lean) | the five functions that run. One works on a whole block, in twelve words of the caller's memory. They allocate nothing |
+| [`Hash/Refinement.lean`](lean/LeanSha256/Hash/Refinement.lean) | the proof, and `hash`, a model of the loop that the Rust crate runs |
 | [`Hash/Theorems.lean`](lean/LeanSha256/Hash/Theorems.lean) | the constants are what the standard defines: parts of roots of primes |
 | [`rust/lean-sha256`](rust/lean-sha256/src/lib.rs) | the Rust face: `digest` and `digest_of` |
 | `rust/lean-sha256-test` | the test program |
@@ -47,14 +47,17 @@ git = "https://github.com/swva-technologies/lean-sha256"
 rev = "<commit>"
 ```
 
-`LeanSha256.Refinement.hash_kept` is the promise. A project with loops of its own, as lean-boot has for messages that
-come in pieces, can call the functions of `LeanSha256.Core` from its own Lean code, where they are inlined, and rest
-its proof on the lemmas of `LeanSha256.Refinement`.
+`LeanSha256.Refinement.hash_kept` is the promise. A project with loops and memory of its own, as lean-boot has for
+messages that come in pieces, can call `LeanSha256.Core.compress` from its own Lean code, where it is inlined.
+It takes a hash value and a block as 32-bit words, and `LeanSha256.Refinement.compress_eq_spec` says that it is the
+standard's.
 
 ## What is trusted
 
 - Lean's kernel, its translation to C, and the C compiler in its toolchain.
-- The Rust loops of `digest_of`. They are written in the order of the proved model, which is short enough to compare
+- The C text of one load and one store (`Mem.get` and `Mem.set`). Lean proves that every index is inside the twelve
+  words, and not that the C text does what the definition beside it says.
+- The Rust loop of `digest_of`. It is written in the order of the proved model, which is short enough to compare
   by eye, and replayed on whole messages. No proof covers the Rust text itself.
 - That the specification says what FIPS 180-4 says. NIST's vectors test that through the core.
 

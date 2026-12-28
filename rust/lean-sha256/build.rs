@@ -15,16 +15,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The core's functions and their parameters. Each parameter is a 64-bit word, and so is each answer.
-const FUNCTIONS: [(&str, &[&str]); 7] = [
+/// The core's function that works on twelve words of the caller's memory, in place. It gives back their address.
+const ON_MEMORY: &str = "lean_sha256_compress";
+
+/// The core's other functions and their parameters. Each parameter is a 64-bit word, and so is each answer.
+const FUNCTIONS: [(&str, &[&str]); 4] = [
     ("lean_sha256_blocks", &["length"]),
     ("lean_sha256_input", &["word", "index", "length"]),
-    ("lean_sha256_expand", &["p8", "p7", "p4", "p3", "p1"]),
-    (
-        "lean_sha256_round",
-        &["ae", "bf", "cg", "dh", "t", "scheduled"],
-    ),
-    ("lean_sha256_add", &["p", "q"]),
     ("lean_sha256_initial", &["i"]),
     ("lean_sha256_output", &["p", "q", "half"]),
 ];
@@ -59,10 +56,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let generated = root.join(".lake/build/ir/LeanSha256/Hash/Impl.c");
     let mut source = format!("#include \"{}\"\n", generated.display());
     let mut calls = String::from(
-        "// SAFETY: a C assertion made from the same list holds each function to its type. The functions are\n\
-         // pure: they take and give words, have no condition and link with nothing, so they reach no state.\n\
+        "// SAFETY: a C assertion made from the same list holds each function to its type. The functions link with\n\
+         // nothing, so they reach no state, and have no condition. All but one are pure: they take and give words.\n\
+         // That one loads and stores 64-bit words of the memory it is given, each with a proof in Lean that its\n\
+         // index is below twelve, and keeps no address of it.\n\
          unsafe extern \"C\" {\n",
     );
+    source.push_str(&format!(
+        "_Static_assert(__builtin_types_compatible_p(__typeof__({ON_MEMORY}), lean_object *(lean_object *)), \
+         \"{ON_MEMORY} is not lean_object *(lean_object *)\");\n"
+    ));
+    calls.push_str(&format!(
+        "    /// The core's function.\n    pub(crate) safe fn {ON_MEMORY}(words: &mut [u64; 12]) -> *mut u64;\n"
+    ));
     for (name, parameters) in FUNCTIONS {
         let words = vec!["uint64_t"; parameters.len()].join(", ");
         source.push_str(&format!(
@@ -98,6 +104,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg(&object))?;
     run(Command::new(tools.join("bin/ld.lld"))
         .arg("--gc-sections")
+        .arg(format!("--undefined={ON_MEMORY}"))
         .args(FUNCTIONS.map(|(name, _)| format!("--undefined={name}")))
         .args(["--entry", "0", "-T"])
         .arg(here.join("alone.ld"))

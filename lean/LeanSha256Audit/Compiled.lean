@@ -7,13 +7,15 @@ import LeanSha256Audit.Roles
 # Audit of what the core compiles to
 
 Elaborating this file fails unless every function that an exported one can reach is compiled to arithmetic on
-machine words and calls to other such functions. It reads the form that Lean's compiler turns into C, which names
+machine words, loads and stores of the memory that the caller gave, and calls to other such functions. It reads the form that Lean's compiler turns into C, which names
 every allocation, closure, boxed value and change of a reference count. None is allowed, and anything that this
 file does not recognise is refused:
 
 * **No constant.** Lean computes one in a module initialiser. That never runs in a linked core, which would
   read 0.
-* **No recursion.** The loops are around the core, so the work of each of its functions is bounded.
+* **No recursion.** The loop is around the core, so the work of each of its functions is bounded.
+* **One owner of memory.** Lean shares a value by raising its reference count. So a function that used memory's old
+  contents after a store in place is refused with the other changes of a count.
 
 It also fails if anything outside an `Impl` file is exported, so what runs is where a reader looks for it. The
 specification has code too, because tests run it.
@@ -62,11 +64,17 @@ def wordOperations : List Name :=
    ``UInt32.add, ``UInt32.sub, ``UInt32.land, ``UInt32.lor, ``UInt32.xor, ``UInt32.shiftLeft,
    ``UInt32.shiftRight, ``UInt32.toUInt64]
 
-/-- The functions a compiled one calls that are neither of these. -/
+/-- The loads and stores of the memory that the caller gives. Each takes a proof of its bounds. -/
+def memoryOperations : List Name := [``LeanSha256.Core.Mem.get, ``LeanSha256.Core.Mem.set]
+
+/-- What a core may use and has no compiled form of its own to judge. -/
+def isOperation (f : Name) : Bool := wordOperations.contains f || memoryOperations.contains f
+
+/-- The functions a compiled one calls that are none of these. -/
 def calls (env : Environment) (f : Name) : List Name :=
   match findEnvDecl env f with
   | some (.fdecl (body := b) ..) =>
-    (callsIn b).eraseDups.filter fun g => !wordOperations.contains g
+    (callsIn b).eraseDups.filter fun g => !isOperation g
   | _ => []
 
 /-- Everything reachable from some functions by calls. -/
@@ -77,7 +85,7 @@ partial def reach (env : Environment) (from_ : List Name) (seen : NameSet := {})
 /-- What is wrong with the compiled functions reachable from some functions. -/
 def judge (env : Environment) (exported : List Name) : Nat × List String :=
   let core := reach env exported
-  let allowed := fun f : Name => core.contains f || wordOperations.contains f
+  let allowed := fun f : Name => core.contains f || isOperation f
   let wrong := core.toList.flatMap fun f =>
     let shape := match findEnvDecl env f with
       | some (.fdecl (xs := xs) (body := b) ..) =>
@@ -109,11 +117,17 @@ decreasing_by
   rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
   exact Nat.div_lt_self (by omega) (by decide)
 
+/-- Reads memory as it was before a store. -/
+def plantedShare (m : LeanSha256.Core.Mem) : LeanSha256.Core.Mem :=
+  let n := m.set 0 1
+  n.set 1 (m.get 0)
+
 -- The audit refuses each planted function for its own reason, so it can refuse.
 run_cmd do
   let env ← getEnv
   let planted := [(``plantedCell, "builds an object"), (``plantedCount, "unknown primitive"),
-    (``plantedConstant, "is a constant"), (``plantedRecursion, "recurses")]
+    (``plantedConstant, "is a constant"), (``plantedRecursion, "recurses"),
+    (``plantedShare, "changes a reference count")]
   for (f, why) in planted do
     unless (judge env [f]).2.any fun said => (said.splitOn why).length > 1 do
       throwError m!"the audit does not refuse {f}: {(judge env [f]).2}"
