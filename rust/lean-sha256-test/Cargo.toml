@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "lean-sha256-test"
+description = "Test program for the linked core. Never part of a product"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lean-sha256 = { path = "../lean-sha256" }
+
+[lints]
+workspace = true
